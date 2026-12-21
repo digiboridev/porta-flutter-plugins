@@ -579,6 +579,90 @@ class VVideoCompressor {
     }
   }
 
+  /// Takes a frame from the video at [url] without downloading the file.
+  ///
+  /// Only the file's header (`moov`, at the start or at the end of the file)
+  /// and the key frame at or before [VVideoThumbnailConfig.timeMs] are read,
+  /// by HTTP `Range` requests:
+  /// - Android: `MediaMetadataRetriever` over a data source of the plugin's
+  ///   own, which asks for 64 KiB blocks (up to 256 KiB while the reads go on
+  ///   in order) and reads nothing ahead. A server that does not honour
+  ///   `Range` is a failure: the file is never read whole. Needs Android 6.0
+  ///   (API 23); below it the call returns null.
+  /// - iOS: `AVURLAsset` with `AVAssetImageGenerator`, which reads ahead a
+  ///   little while it works.
+  ///
+  /// [url] must be `http` or `https` and is used as it is, with no headers
+  /// added: a token it needs goes in its query. The plugin never logs it, on
+  /// any platform, and on Android the system never sees it. Redirects are
+  /// followed within the same protocol only (http to https is a failure).
+  /// The plugin does not refuse cleartext: an `http` link needs the app to
+  /// allow it, on Android by its network security config
+  /// (`usesCleartextTraffic` or a domain entry), on iOS by App Transport
+  /// Security (`NSAllowsArbitraryLoadsForMedia` or an exception domain).
+  ///
+  /// The frame is scaled and written as [getVideoThumbnail] does it on the
+  /// platform, to [VVideoThumbnailConfig.outputPath] (a folder) or to the
+  /// plugin's thumbnail folder; the caller owns the file and removes it.
+  /// The result also carries [VVideoThumbnailResult.videoDurationMs],
+  /// [VVideoThumbnailResult.videoWidth] and
+  /// [VVideoThumbnailResult.videoHeight] when the file states them.
+  ///
+  /// Returns null, as [getVideoThumbnail] does, when the link is not
+  /// `http`/`https`, answers an error, is not a video or has no frame, or
+  /// gives no frame within 15 seconds. A request that times out is
+  /// cancelled and its connection closed; on Android a server silent for
+  /// 8 seconds ends the request sooner.
+  Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+    String url,
+    VVideoThumbnailConfig config,
+  ) async {
+    try {
+      // The link may carry a token: only its scheme is ever logged.
+      final scheme = Uri.tryParse(url)?.scheme.toLowerCase();
+      VVideoLogger.methodCall('getVideoThumbnailFromUrl', {
+        'scheme': scheme,
+        'timeMs': config.timeMs,
+        'maxWidth': config.maxWidth,
+        'maxHeight': config.maxHeight,
+        'format': config.format.value,
+        'quality': config.quality,
+      });
+
+      if (scheme != 'http' && scheme != 'https') {
+        VVideoLogger.warning(
+          'getVideoThumbnailFromUrl takes an http or https link only',
+        );
+        return null;
+      }
+
+      final result = await VVideoCompressorPlatform.instance
+          .getVideoThumbnailFromUrl(url, config);
+
+      if (result != null) {
+        VVideoLogger.success('getVideoThumbnailFromUrl', {
+          'thumbnailPath': result.thumbnailPath,
+          'size': '${result.width}x${result.height}',
+          'fileSize': '${(result.fileSizeBytes / 1024).toStringAsFixed(1)} KB',
+          'video':
+              '${result.videoWidth}x${result.videoHeight}, '
+              '${result.videoDurationMs} ms',
+        });
+      } else {
+        VVideoLogger.warning('Failed to generate a thumbnail from the link');
+      }
+
+      return result;
+    } catch (error, stackTrace) {
+      VVideoLogger.error(
+        'Failed to generate a thumbnail from a link',
+        error,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
   /// Generate multiple thumbnails from a video
   ///
   /// This method generates multiple thumbnails from a single video using

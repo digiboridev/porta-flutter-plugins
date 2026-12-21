@@ -52,6 +52,9 @@ public class VVideoCompressorPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     case "getVideoThumbnail":
       handleGetVideoThumbnail(call, result: result)
       
+    case "getVideoThumbnailFromUrl":
+      handleGetVideoThumbnailFromUrl(call, result: result)
+
     case "getVideoThumbnails":
       handleGetVideoThumbnails(call, result: result)
       
@@ -258,6 +261,34 @@ public class VVideoCompressorPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     }
   }
   
+  // The link may carry a token: no message here quotes it.
+  private func handleGetVideoThumbnailFromUrl(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let link = args["url"] as? String,
+          let url = VVideoRemoteFrame.remoteURL(link),
+          let configMap = args["config"] as? [String: Any] else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "An http or https link and a config are required", details: nil))
+      return
+    }
+
+    let config = VVideoThumbnailConfig.fromMap(configMap)
+    compressionEngine.getVideoThumbnailFromUrl(url, config: config) { thumbnail, timedOut in
+      DispatchQueue.main.async {
+        if let thumbnailResult = thumbnail {
+          result(thumbnailResult.toMap())
+        } else if timedOut {
+          result(FlutterError(
+            code: "TIMEOUT",
+            message: "No frame from the link within \(Int(VVideoRemoteFrame.timeout)) s",
+            details: nil
+          ))
+        } else {
+          result(FlutterError(code: "ERROR", message: "Failed to generate thumbnail from the link", details: nil))
+        }
+      }
+    }
+  }
+
   private func handleGetVideoThumbnails(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let args = call.arguments as? [String: Any],
           let videoPath = args["videoPath"] as? String,

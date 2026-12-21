@@ -513,6 +513,10 @@ struct VVideoThumbnailResult {
     let fileSizeBytes: Int64
     let format: VThumbnailFormat
     let timeMs: Int
+    // Read only by the call on a link, which learns them with the frame's requests.
+    var videoDurationMs: Int? = nil
+    var videoWidth: Int? = nil
+    var videoHeight: Int? = nil
     
     var fileSizeFormatted: String {
         return formatFileSize(fileSizeBytes)
@@ -532,7 +536,7 @@ struct VVideoThumbnailResult {
     }
     
     func toMap() -> [String: Any] {
-        return [
+        var map: [String: Any] = [
             "thumbnailPath": thumbnailPath,
             "width": width,
             "height": height,
@@ -540,5 +544,9 @@ struct VVideoThumbnailResult {
             "format": format.rawValue,
             "timeMs": timeMs
         ]
+        if let videoDurationMs = videoDurationMs { map["videoDurationMs"] = videoDurationMs }
+        if let videoWidth = videoWidth { map["videoWidth"] = videoWidth }
+        if let videoHeight = videoHeight { map["videoHeight"] = videoHeight }
+        return map
     }
 }

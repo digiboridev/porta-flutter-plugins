@@ -12,7 +12,11 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -172,6 +176,16 @@ class VVideoCompressionEngine(private val context: Context) {
         // 4K FIX: Performance benchmark thresholds
         private const val PERFORMANCE_TEST_ITERATIONS = 1000
         private const val MIN_PERFORMANCE_SCORE = 50 // Minimum performance score for 4K
+
+        /** How long a frame from a link may take before the call answers with an error. */
+        const val REMOTE_THUMBNAIL_TIMEOUT_MS = 15_000L
+
+        /** The coded size turned by the rotation of the metadata (90 or 270 swap the sides). */
+        internal fun displaySize(width: Int, height: Int, rotation: Int): Pair<Int, Int> =
+            when (rotation) {
+                90, 270 -> Pair(height, width)
+                else -> Pair(width, height)
+            }
     }
     
     // 4K FIX: Device capability detection methods
@@ -730,23 +744,8 @@ class VVideoCompressionEngine(private val context: Context) {
             
             val name = file.name
             val fileSizeBytes = file.length()
-            val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            val durationMillis = durationStr?.toLongOrNull() ?: 0L
-            
-            // ORIENTATION FIX: Extract raw dimensions and rotation metadata
-            val widthStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-            val heightStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-            val rotationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-            
-            val rawWidth = widthStr?.toIntOrNull() ?: 0
-            val rawHeight = heightStr?.toIntOrNull() ?: 0
-            val rotation = rotationStr?.toIntOrNull() ?: 0
-            
-            // ORIENTATION FIX: Apply rotation to get correct display dimensions
-            val (displayWidth, displayHeight) = when (rotation) {
-                90, 270 -> Pair(rawHeight, rawWidth) // Swap dimensions for portrait videos
-                else -> Pair(rawWidth, rawHeight) // Keep original for landscape
-            }
+            val durationMillis = readDurationMillis(retriever)
+            val (displayWidth, displayHeight) = readDisplaySize(retriever)
             
             VVideoInfo(
                 path = videoPath,
@@ -764,6 +763,18 @@ class VVideoCompressionEngine(private val context: Context) {
         }
     }
     
+    private fun readDurationMillis(retriever: MediaMetadataRetriever): Long =
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+
+    /** ORIENTATION FIX: the coded size with the rotation of the metadata applied. */
+    private fun readDisplaySize(retriever: MediaMetadataRetriever): Pair<Int, Int> =
+        displaySize(
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0,
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0,
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        )
+
     /**
      * ORIENTATION FIX: Helper method to detect video rotation from file metadata
      */
@@ -784,8 +795,8 @@ class VVideoCompressionEngine(private val context: Context) {
     
     /**
      * Applies the requested bitrate and, where supported, an H.264 profile/level that matches the
-     * output stream. Both settings must share one encoder factory so neither request overwrites the
-     * other.
+     * output stream, and the requested audio bitrate. All settings must share one encoder factory
+     * so neither request overwrites the other.
      */
     private fun configureVideoEncoder(
         transformerBuilder: Transformer.Builder,
@@ -831,11 +842,77 @@ class VVideoCompressionEngine(private val context: Context) {
             }
         }
 
-        transformerBuilder.setEncoderFactory(
-            DefaultEncoderFactory.Builder(context)
-                .setRequestedVideoEncoderSettings(encoderSettings.build())
-                .build()
-        )
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(encoderSettings.build())
+        // Requested audio encoder settings also make Media3 re-encode audio it would
+        // otherwise copy from the source.
+        config.advanced?.audioBitrate
+            ?.takeIf { config.advanced.removeAudio != true && config.includeAudio }
+            ?.let { targetBitrate ->
+                encoderFactory.setRequestedAudioEncoderSettings(
+                    AudioEncoderSettings.Builder().setBitrate(targetBitrate).build()
+                )
+                println("VVideoCompressionEngine: Requesting audio bitrate $targetBitrate bps")
+            }
+
+        transformerBuilder.setEncoderFactory(encoderFactory.build())
+    }
+
+    /**
+     * Returns the audio processors for the requested channel count and sample rate. Any
+     * processor makes Media3 re-encode the audio instead of copying it.
+     */
+    private fun createAudioProcessors(
+        videoPath: String,
+        config: VVideoCompressionConfig
+    ): List<AudioProcessor> {
+        val advanced = config.advanced
+        if (advanced == null || advanced.removeAudio == true || !config.includeAudio) {
+            return emptyList()
+        }
+        val processors = mutableListOf<AudioProcessor>()
+
+        advanced.audioChannels?.let { outputChannels ->
+            val inputChannels = readSourceAudioChannelCount(videoPath)
+            val matrix = inputChannels?.let {
+                VVideoAudioSettings.channelMixingMatrix(it, outputChannels)
+            }
+            if (matrix != null) {
+                processors.add(ChannelMixingAudioProcessor().apply { putChannelMixingMatrix(matrix) })
+                println("VVideoCompressionEngine: Mixing audio from $inputChannels to $outputChannels channels")
+            } else if (inputChannels != outputChannels) {
+                println(
+                    "VVideoCompressionEngine: Keeping the source audio channels; cannot mix " +
+                        "${inputChannels ?: "unknown"} to $outputChannels"
+                )
+            }
+        }
+
+        advanced.audioSampleRate?.let { sampleRate ->
+            processors.add(SonicAudioProcessor().apply { setOutputSampleRateHz(sampleRate) })
+            println("VVideoCompressionEngine: Requesting audio sample rate $sampleRate Hz")
+        }
+
+        return processors
+    }
+
+    /** Reads the channel count of the first audio track, or null when it is unknown. */
+    private fun readSourceAudioChannelCount(videoPath: String): Int? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(videoPath)
+            (0 until extractor.trackCount)
+                .map { extractor.getTrackFormat(it) }
+                .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                ?.takeIf { it.containsKey(MediaFormat.KEY_CHANNEL_COUNT) }
+                ?.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                ?.takeIf { it > 0 }
+        } catch (e: Exception) {
+            println("VVideoCompressionEngine: Could not read source audio track: ${e.message}")
+            null
+        } finally {
+            extractor.release()
+        }
     }
 
     private data class SourceVideoTrack(val frameRate: Double?, val isHdr: Boolean)
@@ -1087,8 +1164,15 @@ class VVideoCompressionEngine(private val context: Context) {
             // Configure transformer with advanced settings
             val transformerBuilder = Transformer.Builder(context)
                 // Avoid device-specific android.media.MediaMuxer failures by
-                // using Media3's in-app MP4 writer.
-                .setMuxerFactory(InAppMp4Muxer.Factory())
+                // using Media3's in-app MP4 writer. Without fast start the
+                // header goes after the media data, with no space reserved.
+                .setMuxerFactory(
+                    if (validatedConfig.useFastStart) {
+                        InAppMp4Muxer.Factory()
+                    } else {
+                        VVideoMp4MuxerFactory()
+                    }
+                )
                 .setVideoMimeType(videoMimeType)
 
             configureVideoEncoder(
@@ -1856,7 +1940,7 @@ class VVideoCompressionEngine(private val context: Context) {
         videoEffects.add(presentationEffect)
         
         val effects = Effects(
-            /* audioProcessors= */ emptyList(),
+            /* audioProcessors= */ createAudioProcessors(video.path, config),
             /* videoEffects= */ videoEffects
         )
         
@@ -2074,13 +2158,73 @@ class VVideoCompressionEngine(private val context: Context) {
         config: VVideoThumbnailConfig
     ): VVideoThumbnailResult? {
         var retriever: MediaMetadataRetriever? = null
+        return try {
+            retriever = MediaMetadataRetriever()
+            retriever.setDataSource(videoInfo.path)
+            writeThumbnail(retriever, videoInfo.name, config)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        } finally {
+            try {
+                retriever?.release()
+            } catch (e: Exception) {
+                // Ignore cleanup errors
+            }
+        }
+    }
+
+    /**
+     * Takes a frame from the video behind [source] (a link read by range requests) without
+     * downloading the file. Blocking; the caller runs it off the main thread and bounds the
+     * wait, aborting [source] when the bound passes, which ends a read stuck on the network.
+     * The retriever is released and [source] closed when the call returns, in every path.
+     * Never logs the link, which may carry a token, nor an exception's message.
+     */
+    @RequiresApi(Build.VERSION_CODES.M)
+    internal fun getVideoThumbnailFromUrl(
+        source: VVideoHttpDataSource,
+        config: VVideoThumbnailConfig
+    ): VVideoThumbnailResult? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            source.open()
+            retriever.setDataSource(source)
+            // The file name comes from no part of the link, and is unique per call.
+            val thumbnail = writeThumbnail(retriever, "remote-${UUID.randomUUID()}", config)
+                ?: return null
+            val (videoWidth, videoHeight) = readDisplaySize(retriever)
+            thumbnail.copy(
+                videoDurationMs = readDurationMillis(retriever).takeIf { it > 0 },
+                videoWidth = videoWidth.takeIf { it > 0 },
+                videoHeight = videoHeight.takeIf { it > 0 }
+            )
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "No frame from a link: ${e.javaClass.simpleName}")
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (e: Exception) {
+                // Ignore cleanup errors
+            }
+            source.close()
+        }
+    }
+
+    /**
+     * Takes the frame of [config] from a retriever already set to its source, scales it and
+     * writes it to a file named after [videoName]. Null when the source has no frame there.
+     */
+    private fun writeThumbnail(
+        retriever: MediaMetadataRetriever,
+        videoName: String,
+        config: VVideoThumbnailConfig
+    ): VVideoThumbnailResult? {
         var bitmap: android.graphics.Bitmap? = null
         var finalBitmap: android.graphics.Bitmap? = null
         
         return try {
-            retriever = MediaMetadataRetriever()
-            retriever.setDataSource(videoInfo.path)
-            
             // Get frame at specified time (in microseconds)
             val timeUs = config.timeMs * 1000L
             bitmap = retriever.getFrameAtTime(
@@ -2095,7 +2239,7 @@ class VVideoCompressionEngine(private val context: Context) {
             // Create output file
             val outputFile = createThumbnailOutputFile(
                 config.outputPath,
-                videoInfo.name,
+                videoName,
                 config.format,
                 config.timeMs
             )
@@ -2142,7 +2286,6 @@ class VVideoCompressionEngine(private val context: Context) {
                     finalBitmap.recycle()
                 }
                 bitmap?.recycle()
-                retriever?.release()
             } catch (e: Exception) {
                 // Ignore cleanup errors
             }

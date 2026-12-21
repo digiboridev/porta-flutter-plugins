@@ -73,6 +73,15 @@ abstract class VVideoCompressorPlatform extends PlatformInterface {
     throw UnimplementedError('getVideoThumbnail() has not been implemented.');
   }
 
+  Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+    String url,
+    VVideoThumbnailConfig config,
+  ) {
+    throw UnimplementedError(
+      'getVideoThumbnailFromUrl() has not been implemented.',
+    );
+  }
+
   Future<List<VVideoThumbnailResult>> getVideoThumbnails(
     String videoPath,
     List<VVideoThumbnailConfig> configs,

@@ -312,6 +312,8 @@ data class VVideoCompressionConfig(
     val deleteOriginal: Boolean = false,
     val fallbackToOriginalIfNotSmaller: Boolean = true,
     val includeAudio: Boolean = true,
+    // Writes the MP4 header before the media data, with space reserved for it.
+    val useFastStart: Boolean = true,
     val advanced: VVideoAdvancedConfig? = null
 ) {
     companion object {
@@ -324,6 +326,7 @@ data class VVideoCompressionConfig(
                 fallbackToOriginalIfNotSmaller =
                     map["fallbackToOriginalIfNotSmaller"] as? Boolean ?: true,
                 includeAudio = map["includeAudio"] as? Boolean ?: true,
+                useFastStart = map["useFastStart"] as? Boolean ?: true,
                 advanced = VVideoAdvancedConfig.fromMap(map["advanced"] as? Map<String, Any?>)
             )
         }
@@ -478,7 +481,11 @@ data class VVideoThumbnailResult(
     val height: Int,
     val fileSizeBytes: Long,
     val format: VThumbnailFormat,
-    val timeMs: Int
+    val timeMs: Int,
+    // Read only by the call on a link, which learns them with the frame's requests.
+    val videoDurationMs: Long? = null,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null
 ) {
     val fileSizeFormatted: String
         get() = formatFileSize(fileSizeBytes)
@@ -495,13 +502,16 @@ data class VVideoThumbnailResult(
     }
 
     fun toMap(): Map<String, Any> {
-        return mapOf(
-            "thumbnailPath" to thumbnailPath,
-            "width" to width,
-            "height" to height,
-            "fileSizeBytes" to fileSizeBytes,
-            "format" to format.value,
-            "timeMs" to timeMs
-        )
+        return buildMap {
+            put("thumbnailPath", thumbnailPath)
+            put("width", width)
+            put("height", height)
+            put("fileSizeBytes", fileSizeBytes)
+            put("format", format.value)
+            put("timeMs", timeMs)
+            videoDurationMs?.let { put("videoDurationMs", it) }
+            videoWidth?.let { put("videoWidth", it) }
+            videoHeight?.let { put("videoHeight", it) }
+        }
     }
 }

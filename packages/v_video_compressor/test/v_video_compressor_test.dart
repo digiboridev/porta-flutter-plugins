@@ -144,6 +144,26 @@ class MockVVideoCompressorPlatform
   }
 
   @override
+  Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+    String url,
+    VVideoThumbnailConfig config,
+  ) async {
+    // The facade must not let a link of another scheme through.
+    expect(url.toLowerCase(), matches(RegExp('^https?://')));
+    return VVideoThumbnailResult(
+      thumbnailPath: '/path/to/thumbnail.jpg',
+      width: config.maxWidth ?? 200,
+      height: config.maxHeight ?? 200,
+      fileSizeBytes: 15360,
+      format: config.format,
+      timeMs: config.timeMs,
+      videoDurationMs: 15000,
+      videoWidth: 1920,
+      videoHeight: 1080,
+    );
+  }
+
+  @override
   Future<List<VVideoThumbnailResult>> getVideoThumbnails(
     String videoPath,
     List<VVideoThumbnailConfig> configs,
@@ -455,6 +475,37 @@ void main() {
         const videoPath = '/path/to/video.mp4';
         final results = await compressor.getVideoThumbnails(videoPath, []);
         expect(results, isEmpty);
+      });
+
+      test('should take a frame from an http or https link', () async {
+        final result = await compressor.getVideoThumbnailFromUrl(
+          'https://files.example/v.mp4?token=abc',
+          const VVideoThumbnailConfig(maxWidth: 320),
+        );
+        expect(result, isNotNull);
+        expect(result!.videoDurationMs, 15000);
+        expect(
+          (await compressor.getVideoThumbnailFromUrl(
+            'HTTP://files.example/v.mp4',
+            const VVideoThumbnailConfig(),
+          )),
+          isNotNull,
+        );
+      });
+
+      test('should refuse a link that is not http or https', () async {
+        for (final link in [
+          '',
+          '/path/to/video.mp4',
+          'file:///v.mp4',
+          'ftp://h/v.mp4',
+        ]) {
+          final result = await compressor.getVideoThumbnailFromUrl(
+            link,
+            const VVideoThumbnailConfig(),
+          );
+          expect(result, isNull, reason: link);
+        }
       });
     });
 

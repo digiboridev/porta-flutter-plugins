@@ -1,8 +1,10 @@
 package com.v_chat_sdk.v_video_compressor
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
@@ -14,8 +16,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 
 /** VVideoCompressorPlugin */
@@ -84,6 +89,10 @@ class VVideoCompressorPlugin: FlutterPlugin, MethodCallHandler, EventChannel.Str
             
             "getVideoThumbnail" -> {
                 handleGetVideoThumbnail(call, result)
+            }
+            
+            "getVideoThumbnailFromUrl" -> {
+                handleGetVideoThumbnailFromUrl(call, result)
             }
             
             "getVideoThumbnails" -> {
@@ -380,6 +389,55 @@ class VVideoCompressorPlugin: FlutterPlugin, MethodCallHandler, EventChannel.Str
                 result.error("OUT_OF_MEMORY", "Out of memory during thumbnail generation. Try smaller dimensions.", null)
             } catch (e: Exception) {
                 result.error("ERROR", "Failed to generate thumbnail: ${e.message}", null)
+            }
+        }
+    }
+    
+    // The link may carry a token: no message here quotes it.
+    private fun handleGetVideoThumbnailFromUrl(call: MethodCall, result: Result) {
+        val url = call.argument<String>("url")
+        val scheme = url?.substringBefore(':', "")?.lowercase()
+        if (url == null || (scheme != "http" && scheme != "https")) {
+            result.error("INVALID_ARGUMENT", "An http or https link is required", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            result.error("UNSUPPORTED", "A frame from a link needs Android 6.0 (API 23)", null)
+            return
+        }
+        val config = parseThumbnailConfig(toStringKeyMap(call.argument<Any>("config")))
+        takeFrameFromUrl(url, config, result)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private fun takeFrameFromUrl(url: String, config: VVideoThumbnailConfig, result: Result) {
+        val source = VVideoHttpDataSource(url)
+        pluginScope.launch {
+            val extraction = async(Dispatchers.IO) {
+                compressionEngine.getVideoThumbnailFromUrl(source, config)
+            }
+            try {
+                val thumbnailResult = withTimeout(VVideoCompressionEngine.REMOTE_THUMBNAIL_TIMEOUT_MS) {
+                    extraction.await()
+                }
+                if (thumbnailResult != null) {
+                    result.success(thumbnailResult.toMap())
+                } else {
+                    result.error("THUMBNAIL_ERROR", "Failed to generate thumbnail from the link", null)
+                }
+            } catch (e: TimeoutCancellationException) {
+                // Cuts the request in flight, off the main thread (a disconnect can wait on the
+                // reading thread): the extraction ends and releases its retriever.
+                launch(Dispatchers.IO) { source.abort() }
+                result.error(
+                    "TIMEOUT",
+                    "No frame from the link within ${VVideoCompressionEngine.REMOTE_THUMBNAIL_TIMEOUT_MS} ms",
+                    null
+                )
+            } catch (e: OutOfMemoryError) {
+                result.error("OUT_OF_MEMORY", "Out of memory during thumbnail generation. Try smaller dimensions.", null)
+            } catch (e: Exception) {
+                result.error("ERROR", "Failed to generate thumbnail from the link: ${e.javaClass.simpleName}", null)
             }
         }
     }

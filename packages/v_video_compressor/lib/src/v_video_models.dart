@@ -222,6 +222,10 @@ class VVideoAdvancedConfig {
   ///
   /// AVAssetExportSession selects the audio bitrate on iOS; this remains an
   /// independent encoder setting only on platforms that expose that control.
+  ///
+  /// Setting this, [audioChannels] or [audioSampleRate] re-encodes the audio
+  /// with them, on Android and on iOS; with none set the source audio is
+  /// copied as it is.
   final int? audioBitrate;
 
   /// Custom resolution width (must be used with height).
@@ -271,9 +275,15 @@ class VVideoAdvancedConfig {
   final VVideoCropRect? cropRect;
 
   /// Audio sample rate in Hz
+  ///
+  /// Applied on Android and iOS; see [audioBitrate].
   final int? audioSampleRate;
 
   /// Audio channels (1 = mono, 2 = stereo)
+  ///
+  /// Applied on Android when the source audio can be mixed to it: any layout
+  /// to mono, or mono to stereo; otherwise the source channels are kept. On
+  /// iOS any layout is mixed to one or two channels. See [audioBitrate].
   final int? audioChannels;
 
   /// Remove audio track completely
@@ -711,7 +721,14 @@ class VVideoCompressionConfig {
   /// Whether to use hardware acceleration
   final bool useHardwareAcceleration;
 
-  /// Whether to use fast start
+  /// Whether to use fast start: the MP4 header (`moov`) before the media
+  /// data, so the file can play while it downloads.
+  ///
+  /// On Android, `true` reserves 400000 bytes for the header after `ftyp`
+  /// and leaves what it does not use as a `free` box; `false` writes the
+  /// header after the media data with no space reserved, for the smallest
+  /// file. Not read on iOS, which always writes the header first and
+  /// reserves nothing for it.
   final bool useFastStart;
 
   /// Whether to use two pass encoding
@@ -1077,6 +1094,21 @@ class VVideoThumbnailResult {
   /// The timestamp in milliseconds where the thumbnail was extracted from
   final int timeMs;
 
+  /// The video's duration in milliseconds, when the call reads it.
+  ///
+  /// Set by [VVideoCompressor.getVideoThumbnailFromUrl], which learns it with
+  /// the same requests that fetch the frame; null from the calls on a local
+  /// file, whose [VVideoCompressor.getVideoInfo] gives it.
+  final int? videoDurationMs;
+
+  /// The video's width in display orientation (rotation applied), when the
+  /// call reads it; see [videoDurationMs].
+  final int? videoWidth;
+
+  /// The video's height in display orientation (rotation applied), when the
+  /// call reads it; see [videoDurationMs].
+  final int? videoHeight;
+
   const VVideoThumbnailResult({
     required this.thumbnailPath,
     required this.width,
@@ -1084,6 +1116,9 @@ class VVideoThumbnailResult {
     required this.fileSizeBytes,
     required this.format,
     required this.timeMs,
+    this.videoDurationMs,
+    this.videoWidth,
+    this.videoHeight,
   });
 
   factory VVideoThumbnailResult.fromMap(Map<String, dynamic> map) {
@@ -1097,6 +1132,9 @@ class VVideoThumbnailResult {
         orElse: () => VThumbnailFormat.jpeg,
       ),
       timeMs: map['timeMs']?.toInt() ?? 0,
+      videoDurationMs: map['videoDurationMs']?.toInt(),
+      videoWidth: map['videoWidth']?.toInt(),
+      videoHeight: map['videoHeight']?.toInt(),
     );
   }
 
@@ -1121,6 +1159,9 @@ class VVideoThumbnailResult {
       'fileSizeBytes': fileSizeBytes,
       'format': format.value,
       'timeMs': timeMs,
+      if (videoDurationMs != null) 'videoDurationMs': videoDurationMs,
+      if (videoWidth != null) 'videoWidth': videoWidth,
+      if (videoHeight != null) 'videoHeight': videoHeight,
     };
   }
 }

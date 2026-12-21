@@ -130,4 +130,69 @@ void main() {
     final config = arguments['config'] as Map<Object?, Object?>;
     expect(config['fallbackToOriginalIfNotSmaller'], isTrue);
   });
+
+  group('getVideoThumbnailFromUrl', () {
+    const link = 'https://files.example/v.mp4?token=abc';
+
+    test('sends the link as it is and reads the video fields', () async {
+      MethodCall? capturedCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (methodCall) async {
+            capturedCall = methodCall;
+            return {
+              'thumbnailPath': '/t/thumb_remote-1_0ms_1.jpg',
+              'width': 320,
+              'height': 180,
+              'fileSizeBytes': 8424,
+              'format': 'JPEG',
+              'timeMs': 0,
+              'videoDurationMs': 15021,
+              'videoWidth': 1920,
+              'videoHeight': 1080,
+            };
+          });
+
+      final result = await platform.getVideoThumbnailFromUrl(
+        link,
+        const VVideoThumbnailConfig(maxWidth: 320, maxHeight: 320),
+      );
+
+      expect(capturedCall!.method, 'getVideoThumbnailFromUrl');
+      final arguments = capturedCall!.arguments as Map<Object?, Object?>;
+      expect(arguments['url'], link);
+      expect((arguments['config'] as Map<Object?, Object?>)['maxWidth'], 320);
+      expect(result!.width, 320);
+      expect(result.videoDurationMs, 15021);
+      expect(result.videoWidth, 1920);
+      expect(result.videoHeight, 1080);
+    });
+
+    test('answers null when the platform answers an error', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (methodCall) async {
+            throw PlatformException(code: 'TIMEOUT', message: 'No frame');
+          });
+
+      final result = await platform.getVideoThumbnailFromUrl(
+        link,
+        const VVideoThumbnailConfig(),
+      );
+
+      expect(result, isNull);
+    });
+
+    test('a local result carries no video fields', () {
+      final local = VVideoThumbnailResult.fromMap({
+        'thumbnailPath': '/t.jpg',
+        'width': 1,
+        'height': 1,
+        'fileSizeBytes': 1,
+        'format': 'JPEG',
+        'timeMs': 0,
+      });
+
+      expect(local.videoDurationMs, isNull);
+      expect(local.toMap().containsKey('videoDurationMs'), isFalse);
+    });
+  });
 }

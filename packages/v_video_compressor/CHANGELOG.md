@@ -1,3 +1,50 @@
+## Unreleased
+
+Fork of 4.0.0, not published: two Android fixes, an export of its own on iOS for
+requests that name a frame or the sound, and a thumbnail from a link. Upstream's entries
+follow this one. The Dart API gains
+only that call and three optional result fields (other doc comments say what the flags
+do), and a request that sets none of these behaves as in 4.0.0.
+
+- Android reads `VVideoCompressionConfig.useFastStart`. `true` (the default) keeps Media3's
+  in-app MP4 writer as before: `moov` before the media data, with 400000 bytes reserved for it
+  and the rest left as a `free` box. `false` writes `moov` after the media data with no space
+  reserved, so a small output is not padded by about 385 KB.
+- Android applies `audioBitrate`, `audioChannels` and `audioSampleRate`: when any is set the
+  audio is re-encoded (AAC by default) with them; any layout mixes down to mono and mono up to
+  stereo, other layouts keep their channels. With none set the source audio is copied as
+  before. They were used only for the size estimate.
+- iOS exports a request that sets `customWidth`, `customHeight`, `audioBitrate`,
+  `audioChannels`, `audioSampleRate`, `monoAudio` or `removeAudio` with a reader and a writer
+  (`VVideoTranscoder`) in place of the preset export, which could be told none of them:
+  - the frame is the asked one in display orientation, each side brought down to a multiple
+    of 16, and the picture is written upright with no rotation left in the file. In 4.0.0 a
+    rotated video (every upright video of a phone) came out unturned in a letterbox when a
+    size or `removeAudio` was given, and black with `autoCorrectOrientation`;
+  - `videoBitrate` is set on the encoder with a ceiling on every second, so the file lands on
+    the asked rate also at a few hundred kbit/s (4.0.0 was 26 to 93 % over there with the
+    sound kept);
+  - the sound is re-encoded as AAC-LC with the asked bitrate, sample rate and channels (any
+    layout comes down to stereo or mono); with nothing asked about it an AAC track is copied
+    as it is; `removeAudio` leaves it out;
+  - H.264 High, BT.709, 30 frames a second at most, `moov` first with nothing reserved, as
+    iOS wrote before. `useFastStart` is not read on iOS: there is no reserve to give up.
+  A request that also asks for a crop, a trim, a rotation of its own, colour changes, a
+  frame rate or HEVC keeps the preset export, as does one that sets none of the above.
+- `getVideoThumbnailFromUrl(url, config)` takes a frame from an http or https link without
+  downloading the file, scaled and written as `getVideoThumbnail` does it. Its result also
+  carries the video's duration and display size in three new optional fields of
+  `VVideoThumbnailResult` (`videoDurationMs`, `videoWidth`, `videoHeight`), which the calls
+  on a local file leave null. It answers null on an error, a file with no video, or no frame
+  within 15 seconds, and cancels a request that times out; the link is never logged.
+  - Android: `MediaMetadataRetriever` over a `MediaDataSource` of the plugin's own, which
+    makes `Range` requests of 64 KiB blocks (doubling up to 256 KiB while the reads go on in
+    order) with 8 s connect and read timeouts, and keeps the last 48 blocks. It reads nothing
+    ahead, refuses a server that ignores `Range`, and keeps the link from the system (whose
+    media service logs a link it cannot open). Android 6.0 (API 23) and later; below, null.
+  - iOS: `AVURLAsset` with `AVAssetImageGenerator`, cancelled at the time limit.
+  - A class that `implements` `VVideoCompressorPlatform` must add the method.
+
 ## 4.0.0 - 2026-12-02
 
 - Raise the SDK minimum to Flutter 3.50 and Dart 3.14 for this checkout.

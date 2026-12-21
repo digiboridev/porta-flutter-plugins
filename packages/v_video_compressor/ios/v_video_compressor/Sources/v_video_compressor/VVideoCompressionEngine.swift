@@ -17,6 +17,9 @@ class VVideoCompressionEngine {
     private static let PROGRESS_UPDATE_INTERVAL: TimeInterval = 0.1
     
     private var exportSession: AVAssetExportSession?
+    /// The reader-and-writer export of a request that names a frame or the
+    /// sound; nil while the preset export runs.
+    private var transcoder: VVideoTranscoder?
     private var progressTimer: Timer?
     private var isCompressionActive = false
     private var isCancelled = false
@@ -158,6 +161,20 @@ class VVideoCompressionEngine {
             return
         }
         
+        // A frame of the caller's or anything about the sound is beyond what a
+        // preset export can be told: such a request goes to a reader and a writer.
+        if VVideoTranscodePlan.handles(config) {
+            startTranscode(
+                asset: asset,
+                outputURL: outputURL,
+                startTime: startTime,
+                videoInfo: videoInfo,
+                config: config,
+                callback: callback
+            )
+            return
+        }
+
         print("VVideoCompressionEngine: FIXED ROTATION - Starting compression")
         
         let presetName = getExportPreset(for: config.quality, advanced: config.advanced)
@@ -275,6 +292,74 @@ class VVideoCompressionEngine {
         }
     }
     
+    private func startTranscode(
+        asset: AVAsset,
+        outputURL: URL,
+        startTime: Double,
+        videoInfo: VVideoInfo,
+        config: VVideoCompressionConfig,
+        callback: VVideoCompressionCallback
+    ) {
+        guard let videoTrack = asset.tracks(withMediaType: .video).first,
+              let plan = VVideoTranscodePlan.make(
+                  config: config,
+                  naturalSize: videoTrack.naturalSize,
+                  preferredTransform: videoTrack.preferredTransform,
+                  nominalFrameRate: videoTrack.nominalFrameRate,
+                  defaultVideoBitrate: getDefaultBitrate(for: config.quality),
+                  sourceAudio: sourceAudio(of: asset)
+              ) else {
+            isCompressionActive = false
+            callback.onError("No video track found")
+            return
+        }
+        print(
+            "VVideoCompressionEngine: reader and writer export " +
+            "\(plan.width)x\(plan.height) video=\(plan.videoBitrate)bps audio=\(plan.audio)"
+        )
+
+        let transcoder = VVideoTranscoder(asset: asset, plan: plan, outputURL: outputURL)
+        self.transcoder = transcoder
+        startProgressTracking(callback: callback)
+        transcoder.start { result in
+            self.stopProgressTracking()
+            self.isCompressionActive = false
+            self.transcoder = nil
+
+            if self.isCancelled {
+                try? FileManager.default.removeItem(at: outputURL)
+                callback.onError("Compression was cancelled")
+                return
+            }
+            switch result {
+            case .success:
+                self.completeExport(
+                    outputURL: outputURL,
+                    startTime: startTime,
+                    videoInfo: videoInfo,
+                    config: config,
+                    callback: callback
+                )
+            case let .failure(error):
+                print("VVideoCompressionEngine: Export failed: \(error.localizedDescription)")
+                callback.onError("Compression failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func sourceAudio(of asset: AVAsset) -> VVideoTranscodePlan.SourceAudio? {
+        let tracks = asset.tracks(withMediaType: .audio)
+        guard let description = tracks.first?.formatDescriptions.first else { return nil }
+        let format = description as! CMFormatDescription
+        let basic = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee
+        return VVideoTranscodePlan.SourceAudio(
+            trackCount: tracks.count,
+            isAAC: basic?.mFormatID == kAudioFormatMPEG4AAC,
+            sampleRate: Int(basic?.mSampleRate ?? 44100),
+            channels: Int(basic?.mChannelsPerFrame ?? 2)
+        )
+    }
+
     private func compositionFrameDuration(config: VVideoCompressionConfig) -> CMTime {
         let frameRate = config.advanced?.frameRate ?? Double(Self.DEFAULT_FRAME_RATE)
         return CMTime(value: 1, timescale: Int32(max(1, frameRate.rounded())))
@@ -597,44 +682,13 @@ class VVideoCompressionEngine {
         
         switch exportSession.status {
         case .completed:
-            let endTime = Date().timeIntervalSince1970 * 1000
-            let timeTaken = Int64(endTime - startTime)
-
-            callback.onProgress(1.0)
-
-            // Issue #7 fix: Check if compressed file is larger than original
-            let compressedSizeBytes = getFileSize(for: outputURL)
-            let originalSizeBytes = videoInfo.fileSizeBytes
-            let compressionRatio = Float(compressedSizeBytes) / Float(originalSizeBytes)
-
-            // Preserve the historical fallback unless the caller needs the
-            // encoded output to guarantee its codec or container.
-            let usedOriginalFile =
-                config.fallbackToOriginalIfNotSmaller &&
-                !VVideoCropGeometry.requiresEncodedOutput(video: videoInfo, config: config) &&
-                compressionRatio >= 0.95
-            let finalURL: URL
-            if usedOriginalFile {
-                print("VVideoCompressionEngine: Issue #7 - Compressed file (\(compressedSizeBytes)B) is too close to original (\(originalSizeBytes)B). Using original.")
-                try? FileManager.default.removeItem(at: outputURL)
-                guard let inputURL = createURL(from: videoInfo.path) else {
-                    callback.onError("Failed to fallback to original file")
-                    return
-                }
-                finalURL = inputURL
-            } else {
-                finalURL = outputURL
-            }
-
-            let result = createCompressionResult(
-                originalVideo: videoInfo,
-                compressedFile: finalURL,
-                quality: config.quality,
-                timeTaken: timeTaken,
-                usedOriginalFile: usedOriginalFile
+            completeExport(
+                outputURL: outputURL,
+                startTime: startTime,
+                videoInfo: videoInfo,
+                config: config,
+                callback: callback
             )
-
-            callback.onComplete(result)
             
         case .failed:
             try? FileManager.default.removeItem(at: outputURL)
@@ -653,16 +707,67 @@ class VVideoCompressionEngine {
         self.exportSession = nil
     }
     
+    /// Reports a finished export: the result, or the original file where the
+    /// output is not smaller and the request allows that.
+    private func completeExport(
+        outputURL: URL,
+        startTime: Double,
+        videoInfo: VVideoInfo,
+        config: VVideoCompressionConfig,
+        callback: VVideoCompressionCallback
+    ) {
+        let endTime = Date().timeIntervalSince1970 * 1000
+        let timeTaken = Int64(endTime - startTime)
+
+        callback.onProgress(1.0)
+
+        // Issue #7 fix: Check if compressed file is larger than original
+        let compressedSizeBytes = getFileSize(for: outputURL)
+        let originalSizeBytes = videoInfo.fileSizeBytes
+        let compressionRatio = Float(compressedSizeBytes) / Float(originalSizeBytes)
+
+        // Preserve the historical fallback unless the caller needs the
+        // encoded output to guarantee its codec or container.
+        let usedOriginalFile =
+            config.fallbackToOriginalIfNotSmaller &&
+            !VVideoCropGeometry.requiresEncodedOutput(video: videoInfo, config: config) &&
+            compressionRatio >= 0.95
+        let finalURL: URL
+        if usedOriginalFile {
+            print("VVideoCompressionEngine: Issue #7 - Compressed file (\(compressedSizeBytes)B) is too close to original (\(originalSizeBytes)B). Using original.")
+            try? FileManager.default.removeItem(at: outputURL)
+            guard let inputURL = createURL(from: videoInfo.path) else {
+                callback.onError("Failed to fallback to original file")
+                return
+            }
+            finalURL = inputURL
+        } else {
+            finalURL = outputURL
+        }
+
+        let result = createCompressionResult(
+            originalVideo: videoInfo,
+            compressedFile: finalURL,
+            quality: config.quality,
+            timeTaken: timeTaken,
+            usedOriginalFile: usedOriginalFile
+        )
+
+        callback.onComplete(result)
+    }
+
     func cancelCompression() {
         isCancelled = true
         stopProgressTracking()
         exportSession?.cancelExport()
         exportSession = nil
+        // Its completion reports the cancel and removes what was written.
+        transcoder?.cancel()
         isCompressionActive = false
     }
     
     func isCompressing() -> Bool {
-        return isCompressionActive && exportSession != nil
+        return isCompressionActive && (exportSession != nil || transcoder != nil)
     }
     
     func cleanup() -> [String: Any] {
@@ -692,36 +797,79 @@ class VVideoCompressionEngine {
         
         do {
             let cgImage = try imageGenerator.copyCGImage(at: time, actualTime: nil)
-            let image = UIImage(cgImage: cgImage)
-
-            let outputDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("VideoThumbnails")
-            try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-
-            let timestamp = Int(Date().timeIntervalSince1970 * 1000)
-            let videoBaseName = URL(fileURLWithPath: videoInfo.name).deletingPathExtension().lastPathComponent
-            let fileExtension = config.format == .png ? ".png" : ".jpg"
-            let filename = "thumb_\(videoBaseName)_\(config.timeMs)ms_\(timestamp)\(fileExtension)"
-            let outputFile = outputDirectory.appendingPathComponent(filename)
-            
-            let imageData = config.format == .png ? image.pngData() : image.jpegData(compressionQuality: 0.8)
-            guard let data = imageData else { return nil }
-            
-            try data.write(to: outputFile)
-            
-            return VVideoThumbnailResult(
-                thumbnailPath: outputFile.path,
-                width: Int(image.size.width),
-                height: Int(image.size.height),
-                fileSizeBytes: Int64(data.count),
-                format: config.format,
-                timeMs: config.timeMs
-            )
-            
+            return try writeThumbnail(cgImage, videoName: videoInfo.name, config: config)
         } catch {
             print("VVideoCompressionEngine: Failed to generate thumbnail: \(error)")
             return nil
         }
+    }
+
+    /// Takes a frame from the video at an http or https link without downloading the file and
+    /// writes it as `getVideoThumbnail` does. Calls [completion] once, on a background queue,
+    /// with the result, or with nil and whether the bound of `VVideoRemoteFrame.timeout` passed.
+    /// Never logs the link, which may carry a token.
+    func getVideoThumbnailFromUrl(
+        _ url: URL,
+        config: VVideoThumbnailConfig,
+        completion: @escaping (VVideoThumbnailResult?, _ timedOut: Bool) -> Void
+    ) {
+        VVideoRemoteFrame.load(
+            url: url,
+            timeMs: config.timeMs,
+            maximumSize: VVideoRemoteFrame.maximumSize(maxWidth: config.maxWidth, maxHeight: config.maxHeight)
+        ) { outcome in
+            switch outcome {
+            case let .frame(cgImage, durationMs, width, height):
+                // The file name comes from no part of the link, and is unique per call.
+                var thumbnail: VVideoThumbnailResult?
+                do {
+                    thumbnail = try self.writeThumbnail(cgImage, videoName: "remote-\(UUID().uuidString)", config: config)
+                } catch {
+                    print("VVideoCompressionEngine: Could not write a thumbnail from a link")
+                }
+                thumbnail?.videoDurationMs = durationMs
+                thumbnail?.videoWidth = width
+                thumbnail?.videoHeight = height
+                completion(thumbnail, false)
+            case .failed:
+                completion(nil, false)
+            case .timedOut:
+                completion(nil, true)
+            }
+        }
+    }
+
+    /// Writes a frame to a file named after [videoName] in the thumbnail folder.
+    private func writeThumbnail(
+        _ cgImage: CGImage,
+        videoName: String,
+        config: VVideoThumbnailConfig
+    ) throws -> VVideoThumbnailResult? {
+        let image = UIImage(cgImage: cgImage)
+
+        let outputDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VideoThumbnails")
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+        let timestamp = Int(Date().timeIntervalSince1970 * 1000)
+        let videoBaseName = URL(fileURLWithPath: videoName).deletingPathExtension().lastPathComponent
+        let fileExtension = config.format == .png ? ".png" : ".jpg"
+        let filename = "thumb_\(videoBaseName)_\(config.timeMs)ms_\(timestamp)\(fileExtension)"
+        let outputFile = outputDirectory.appendingPathComponent(filename)
+        
+        let imageData = config.format == .png ? image.pngData() : image.jpegData(compressionQuality: 0.8)
+        guard let data = imageData else { return nil }
+        
+        try data.write(to: outputFile)
+        
+        return VVideoThumbnailResult(
+            thumbnailPath: outputFile.path,
+            width: Int(image.size.width),
+            height: Int(image.size.height),
+            fileSizeBytes: Int64(data.count),
+            format: config.format,
+            timeMs: config.timeMs
+        )
     }
     
     // iOS Quick Fix: Add H.265 support check
@@ -755,8 +903,12 @@ class VVideoCompressionEngine {
     
     private func startProgressTracking(callback: VVideoCompressionCallback) {
         progressTimer = Timer.scheduledTimer(withTimeInterval: Self.PROGRESS_UPDATE_INTERVAL, repeats: true) { _ in
-            guard let exportSession = self.exportSession, !self.isCancelled else { return }
-            callback.onProgress(exportSession.progress)
+            guard !self.isCancelled else { return }
+            if let transcoder = self.transcoder {
+                callback.onProgress(transcoder.progress)
+            } else if let exportSession = self.exportSession {
+                callback.onProgress(exportSession.progress)
+            }
         }
     }
     

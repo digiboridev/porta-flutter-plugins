@@ -1,9 +1,10 @@
 name: v_video_compressor
 description: "Professional Flutter plugin for high-quality video compression with real-time progress tracking and thumbnail generation."
 version: 4.0.0
-homepage: https://github.com/v-chat-sdk/v_video_compressor
-repository: https://github.com/v-chat-sdk/v_video_compressor
-issue_tracker: https://github.com/v-chat-sdk/v_video_compressor/issues
+# A fork of the package of this name: never published, taken by a git dependency override.
+publish_to: none
+repository: https://github.com/portaone/porta-flutter-plugins/tree/main/packages/v_video_compressor
+issue_tracker: https://github.com/portaone/porta-flutter-plugins/issues?q=label%3Ap%3Av_video_compressor
 
 environment:
   sdk: ^3.14.0

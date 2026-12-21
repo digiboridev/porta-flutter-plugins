@@ -375,6 +375,48 @@ class MethodChannelVVideoCompressor extends VVideoCompressorPlatform {
   }
 
   @override
+  Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+    String url,
+    VVideoThumbnailConfig config,
+  ) async {
+    try {
+      // The link may carry a token: it is never logged, here or natively.
+      VVideoLogger.methodCall('getVideoThumbnailFromUrl', {
+        'timeMs': config.timeMs,
+      });
+
+      if (!config.isValid()) {
+        throw ArgumentError('Invalid thumbnail configuration');
+      }
+
+      final result = await methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'getVideoThumbnailFromUrl',
+        {'url': url, 'config': config.toMap()},
+      );
+
+      if (result != null) {
+        final thumbnail = VVideoThumbnailResult.fromMap(
+          _convertToStringMap(result),
+        );
+        VVideoLogger.success('getVideoThumbnailFromUrl', {
+          'path': thumbnail.thumbnailPath,
+          'size': '${thumbnail.width}x${thumbnail.height}',
+        });
+        return thumbnail;
+      }
+      VVideoLogger.warning('No thumbnail result returned');
+      return null;
+    } catch (error, stackTrace) {
+      VVideoLogger.error(
+        'Error generating video thumbnail from a link',
+        error,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  @override
   Future<List<VVideoThumbnailResult>> getVideoThumbnails(
     String videoPath,
     List<VVideoThumbnailConfig> configs,

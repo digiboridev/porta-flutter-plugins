@@ -1,5 +1,63 @@
 # V Video Compressor
 
+**A fork of [`v_video_compressor`](https://pub.dev/packages/v_video_compressor) 4.0.0.** It is
+not published to pub.dev: an app takes it with a git dependency override, under the upstream
+package's name. Everything not named below is upstream's code as published; the fork's first
+commit is that code unchanged, so `git log -p -- packages/v_video_compressor` shows the fork's
+changes apart from it.
+
+## What the fork changes
+
+A request that sets none of the settings below behaves as in 4.0.0. The changelog's
+`## Unreleased` entry has the details, and upstream's README below is amended where it
+describes these settings.
+
+- **Android reads `useFastStart`.** `true` (the default) writes the MP4 header first with
+  400000 bytes reserved for it, as before; `false` writes it after the media data with nothing
+  reserved, so a small output is not padded by about 385 KB.
+- **Android applies `audioBitrate`, `audioChannels` and `audioSampleRate`.** With any of them
+  set the audio is re-encoded; with none it is copied as before. They were used only for the
+  size estimate.
+- **iOS exports with a reader and a writer** a request that sets `customWidth`,
+  `customHeight`, an audio setting, `monoAudio` or `removeAudio`, in place of the preset
+  export, which could be told none of them: the frame is the asked one in display orientation
+  with the picture written upright, the file lands on `videoBitrate`, and the audio is
+  re-encoded as asked. In 4.0.0 a video taken upright came out unturned in a letterbox when a
+  size was given.
+- **`getVideoThumbnailFromUrl(url, config)`** takes a frame from an http or https link without
+  downloading the file, and answers the video's duration and display size with it. The link
+  is never logged.
+
+In an app:
+
+```yaml
+dependency_overrides:
+  v_video_compressor:
+    git:
+      url: https://github.com/portaone/porta-flutter-plugins.git
+      path: packages/v_video_compressor
+      ref: <a tag or a commit of this repository>
+```
+
+## Checks of the fork
+
+```sh
+flutter pub get && flutter test          # the Dart tests, in this folder
+./gradlew :v_video_compressor:testDebugUnitTest   # the Kotlin tests, from the android folder
+                                                   # of an app that depends on the package
+```
+
+The Swift tests are in `ios/v_video_compressor/Tests`. The plugin's Swift package does not
+build without a Flutter build beside it, so they are run through a host package or an app that
+depends on the plugin.
+
+This folder is not a member of the repository's pub workspace: it is upstream's package with
+upstream's own lints and layout, resolved on its own.
+
+---
+
+What follows is upstream's README, amended as said above.
+
 [![pub package](https://img.shields.io/pub/v/v_video_compressor.svg)](https://pub.dev/packages/v_video_compressor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue.svg)](https://flutter.dev)
@@ -678,6 +736,23 @@ limit and may vary slightly from the requested rate. `audioBitrate` is not an
 independent AVAssetExportSession control; iOS chooses it as part of the export
 preset.
 
+On Android, setting `audioBitrate`, `audioChannels` or `audioSampleRate`
+re-encodes the audio with them (channels mix down to mono, or mono up to
+stereo); with none set the source audio is copied unchanged. Android also reads
+`VVideoCompressionConfig.useFastStart`: `true` (the default) puts the MP4 header
+first with 400000 bytes reserved for it, `false` writes it after the media data
+with nothing reserved, which keeps small outputs small.
+
+On iOS, a request that sets `customWidth`, `customHeight`, any of the audio
+settings above, `monoAudio` or `removeAudio` is exported with a reader and a
+writer instead of a preset: the frame is the asked one in display orientation
+(sides brought down to a multiple of 16) with the picture written upright, the
+video lands on `videoBitrate`, and the audio is re-encoded as AAC-LC with the
+asked bitrate, sample rate and channels, or copied when nothing is asked about
+it. The header is always first on iOS and nothing is reserved for it, so
+`useFastStart` is not read there. Requests that also crop, trim, rotate, change
+colours or the frame rate, or ask for HEVC, keep the preset export.
+
 ## 🖼️ **Thumbnail Generation**
 
 ### Single Thumbnail
@@ -718,6 +793,28 @@ for (final thumbnail in thumbnails) {
   print('${thumbnail.timeMs}ms: ${thumbnail.thumbnailPath}');
 }
 ```
+
+### Thumbnail From a Link
+
+```dart
+final thumbnail = await _compressor.getVideoThumbnailFromUrl(
+  'https://files.example.com/video.mp4?token=...',
+  VVideoThumbnailConfig(maxWidth: 320, maxHeight: 320),
+);
+// thumbnail?.videoDurationMs, videoWidth, videoHeight: read with the frame
+```
+
+Only the header and one key frame are read, by HTTP `Range` requests, instead
+of the whole file. On Android the plugin's own data source fetches 64 KiB blocks
+(up to 256 KiB while the reads go on in order) and needs Android 6.0 (API 23);
+a server that does not honour `Range` is a failure. On iOS `AVURLAsset` reads
+the link and reads ahead a little. The link is used as it is and is never
+logged, and on Android the system never sees it. Redirects are followed within
+the same protocol only. An `http` link needs the app to allow cleartext
+(Android network security config, iOS `NSAllowsArbitraryLoadsForMedia` or an
+exception domain). The call returns null on an error, a file with no video, or
+no frame within 15 seconds; a timed-out request is cancelled and its connection
+closed.
 
 ## 📊 **Batch Processing**
 
@@ -864,6 +961,12 @@ Future<VVideoThumbnailResult?> getVideoThumbnail(
 Future<List<VVideoThumbnailResult>> getVideoThumbnails(
   String videoPath,
   List<VVideoThumbnailConfig> configs
+);
+
+// A thumbnail from an http or https link, without downloading the file
+Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+  String url,
+  VVideoThumbnailConfig config
 );
 ```
 

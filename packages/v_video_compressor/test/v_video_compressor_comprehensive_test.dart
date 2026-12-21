@@ -145,6 +145,12 @@ class MockVVideoCompressorPlatform
   }
 
   @override
+  Future<VVideoThumbnailResult?> getVideoThumbnailFromUrl(
+    String url,
+    VVideoThumbnailConfig config,
+  ) async => null;
+
+  @override
   Future<List<VVideoThumbnailResult>> getVideoThumbnails(
     String videoPath,
     List<VVideoThumbnailConfig> configs,
