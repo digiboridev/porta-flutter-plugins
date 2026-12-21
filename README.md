@@ -16,6 +16,7 @@ Packages of others that PortaOne's apps need changed. A fork keeps the upstream 
 | Package | Fork of | Platforms | What it adds |
 |---|---|---|---|
 | [video_player_android](packages/video_player_android) | [video_player_android](https://pub.dev/packages/video_player_android) 2.13.0 | Android | The player's own cache: what a player reads by a URL is kept under a key the app gives, so one download plays the content and keeps it |
+| [video_player_avfoundation](packages/video_player_avfoundation) | [video_player_avfoundation](https://pub.dev/packages/video_player_avfoundation) 2.12.6 | iOS | The same cache on iOS |
 
 ## Repository layout
 
