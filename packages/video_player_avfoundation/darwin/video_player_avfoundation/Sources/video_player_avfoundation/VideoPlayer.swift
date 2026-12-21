@@ -147,6 +147,8 @@ class VideoPlayer: NSObject {
 
   private var keyValueObservations: [NSKeyValueObservation] = []
   private var playToEndObserver: NSObjectProtocol?
+  /// Observes the player's cache of this fork for a link the server refused while playing.
+  private var linkRefusedObserver: NSObjectProtocol?
 
   /// Initializes a new instance of VideoPlayer with the given AVPlayerItem, AV factory, and view
   /// provider.
@@ -230,6 +232,9 @@ class VideoPlayer: NSObject {
     if let playToEndObserver {
       NotificationCenter.default.removeObserver(playToEndObserver)
     }
+    if let linkRefusedObserver {
+      NotificationCenter.default.removeObserver(linkRefusedObserver)
+    }
   }
 
   func setEventListener(_ eventListener: VideoEventListener) async {
@@ -309,6 +314,17 @@ class VideoPlayer: NSObject {
           self?.itemDidPlayToEndTime(item)
         }
       }
+
+      // AVPlayer only retries a read the server refused and then waits for ever: the error goes to
+      // the app, which can open the video again with a fresh link.
+      linkRefusedObserver = NotificationCenter.default.addObserver(
+        forName: PlayerCache.linkRefused, object: item.asset, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.eventListener?.videoPlayerDidError(
+            withMessage: "Failed to load video: the server refused the link")
+        }
+      }
     }
   }
 
@@ -365,6 +381,10 @@ class VideoPlayer: NSObject {
     disposed = true
 
     // Remove all observers.
+    if let linkRefusedObserver {
+      NotificationCenter.default.removeObserver(linkRefusedObserver)
+      self.linkRefusedObserver = nil
+    }
     if let playToEndObserver {
       NotificationCenter.default.removeObserver(playToEndObserver)
       self.playToEndObserver = nil

@@ -83,7 +83,8 @@ protocol WrappedAVObjectFactory {
 /// A default implementation of the WrappedAVObjectFactory protocol, using real AVFoundation objects.
 class DefaultAVFactory: WrappedAVObjectFactory {
   func urlAsset(with url: URL, options: [String: Any]?) -> any WrappedAVAsset {
-    return DefaultAVAsset(asset: AVURLAsset(url: url, options: options))
+    // This fork: headers that name a key of the player's cache make an asset that reads through it.
+    return DefaultAVAsset(asset: PlayerCache.shared.urlAsset(url: url, options: options))
   }
 
   func playerItem(with asset: any WrappedAVAsset) -> any WrappedAVPlayerItem {

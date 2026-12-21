@@ -89,6 +89,7 @@ public final class VideoPlayerPlugin: NSObject, FlutterPlugin, AVFoundationVideo
     registrar.register(factory, withId: "plugins.flutter.dev/video_player_ios")
 
     AVFoundationVideoPlayerApiSetup.setUp(binaryMessenger: messenger, api: instance)
+    PlayerCache.shared.attach(messenger: messenger)
   }
 
   convenience init(registrar: FlutterPluginRegistrar) {
@@ -145,6 +146,7 @@ public final class VideoPlayerPlugin: NSObject, FlutterPlugin, AVFoundationVideo
         let messenger = registrar.messenger
       #endif
       AVFoundationVideoPlayerApiSetup.setUp(binaryMessenger: messenger, api: nil)
+      PlayerCache.shared.detach(messenger: messenger)
     }
   }
 

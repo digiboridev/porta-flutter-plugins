@@ -1,7 +1,9 @@
 name: video_player_avfoundation
 description: iOS and macOS implementation of the video_player plugin.
-repository: https://github.com/flutter/packages/tree/main/packages/video_player/video_player_avfoundation
-issue_tracker: https://github.com/flutter/flutter/issues?q=is%3Aissue+is%3Aopen+label%3A%22p%3A+video_player%22
+# A fork of the package of this name: never published, taken by a git dependency override.
+publish_to: none
+repository: https://github.com/portaone/porta-flutter-plugins/tree/main/packages/video_player_avfoundation
+issue_tracker: https://github.com/portaone/porta-flutter-plugins/issues?q=label%3Ap%3Avideo_player_avfoundation
 version: 2.12.6
 
 environment:
