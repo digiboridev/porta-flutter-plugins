@@ -1,3 +1,8 @@
+## Unreleased
+
+* Fork of 2.13.0: adds the player's own cache (the header `x-player-cache-key` and the method
+  channel `io.flutter.plugins.videoplayer/player_cache`); see README. Upstream's entries follow.
+
 ## 2.13.0
 
 * Converts native implementation code to Kotlin.

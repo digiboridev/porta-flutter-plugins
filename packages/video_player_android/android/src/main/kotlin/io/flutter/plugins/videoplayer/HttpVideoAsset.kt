@@ -55,8 +55,13 @@ internal class HttpVideoAsset(
       context: Context,
       initialFactory: DefaultHttpDataSource.Factory
   ): MediaSource.Factory {
-    unstableUpdateDataSourceFactory(initialFactory, httpHeaders, userAgent)
-    val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, initialFactory)
+    unstableUpdateDataSourceFactory(initialFactory, PlayerCache.withoutKey(httpHeaders), userAgent)
+    var dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, initialFactory)
+    // The app's key of the content, given as a header that is never sent: read through the
+    // player's cache under it, so the content is kept whatever URL it comes by.
+    PlayerCache.keyOf(httpHeaders)?.let { key ->
+      PlayerCache.dataSourceFactory(dataSourceFactory, key)?.let { dataSourceFactory = it }
+    }
     return DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
   }
 

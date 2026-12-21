@@ -75,6 +75,7 @@ class VideoPlayerPlugin
 
     binding.platformViewRegistry.registerViewFactory(
         "plugins.flutter.dev/video_player_android", PlatformVideoViewFactory(videoPlayers::get))
+    PlayerCache.attach(binding.applicationContext, binding.binaryMessenger)
   }
 
   override fun onDetachedFromEngine(binding: FlutterPluginBinding) {
@@ -82,6 +83,7 @@ class VideoPlayerPlugin
       Log.wtf(TAG, "Detached from the engine before registering to it.")
     }
     flutterState?.stopListening(binding.binaryMessenger)
+    PlayerCache.detach(binding.binaryMessenger)
     flutterState = null
     onDestroy()
   }

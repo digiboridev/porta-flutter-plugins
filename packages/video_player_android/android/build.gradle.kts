@@ -59,6 +59,10 @@ android {
         implementation("androidx.media3:media3-exoplayer-dash:${exoplayerVersion}")
         implementation("androidx.media3:media3-exoplayer-rtsp:${exoplayerVersion}")
         implementation("androidx.media3:media3-exoplayer-smoothstreaming:${exoplayerVersion}")
+        // The player's cache of this fork (PlayerCache): named here rather than taken through
+        // media3-exoplayer, which brings them today but does not promise to.
+        implementation("androidx.media3:media3-datasource:${exoplayerVersion}")
+        implementation("androidx.media3:media3-database:${exoplayerVersion}")
         testImplementation("junit:junit:4.13.2")
         testImplementation("androidx.test:core:1.7.0")
         testImplementation("org.mockito:mockito-core:5.23.0")
