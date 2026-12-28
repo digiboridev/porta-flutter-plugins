@@ -15,6 +15,11 @@ do), and a request that sets none of these behaves as in 4.0.0.
   compressed video still told where it was filmed. The orientation is kept: it is written from
   the video track, and the creation time the file states is the time of the conversion. On iOS
   neither export carried the source's metadata over.
+- Android ships an R8 rule (`consumer-rules.pro`) that keeps the shape of Media3 Transformer's
+  classes. In a minified app R8 could merge one of them with unrelated classes and add a cast
+  to `android.media.metrics.LogSessionId`, which exists since Android 12 only; below it the
+  cast threw `NoClassDefFoundError` on the main thread at the start of a compression and the
+  app crashed. Unused code is still removed and names are still shortened.
 - Android applies `audioBitrate`, `audioChannels` and `audioSampleRate`: when any is set the
   audio is re-encoded (AAC by default) with them; any layout mixes down to mono and mono up to
   stereo, other layouts keep their channels. With none set the source audio is copied as

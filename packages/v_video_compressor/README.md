@@ -17,6 +17,8 @@ describes these settings.
   reserved, so a small output is not padded by about 385 KB.
 - **Android writes none of the source's metadata.** The output carries no location, recording
   time, device or XMP of the original; the orientation is kept.
+- **Android works in a minified app below Android 12.** The plugin ships an R8 rule for
+  Media3 Transformer; without it a compression could crash such an app at its start.
 - **Android applies `audioBitrate`, `audioChannels` and `audioSampleRate`.** With any of them
   set the audio is re-encoded; with none it is copied as before. They were used only for the
   size estimate.
