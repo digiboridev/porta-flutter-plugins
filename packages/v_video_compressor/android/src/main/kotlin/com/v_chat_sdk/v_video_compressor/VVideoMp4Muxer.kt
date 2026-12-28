@@ -52,6 +52,33 @@ internal class VVideoMp4MuxerFactory : Muxer.Factory {
     override fun supportsWritingNegativeTimestampsInEditList(): Boolean = true
 }
 
+/**
+ * Keeps out of the output what the source says of itself: where and when it was recorded, on
+ * what device, its XMP.
+ *
+ * Transformer hands the metadata of the input's container to the muxer
+ * ([Muxer.addMetadataEntry]), and both MP4 writers used here store every entry they support. So
+ * a converted video still told whoever received it where it was filmed, on a device whose
+ * picker gives the app the original file (the system photo picker of a newer Android removes the
+ * location itself). The orientation is not lost with it: each writer takes it from the format of
+ * the video track when the track is added.
+ */
+@UnstableApi
+internal class VVideoNoSourceMetadataMuxerFactory(private val factory: Muxer.Factory) : Muxer.Factory {
+    override fun create(path: String): Muxer = VVideoNoSourceMetadataMuxer(factory.create(path))
+
+    override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> =
+        factory.getSupportedSampleMimeTypes(trackType)
+
+    override fun supportsWritingNegativeTimestampsInEditList(): Boolean =
+        factory.supportsWritingNegativeTimestampsInEditList()
+}
+
+@UnstableApi
+private class VVideoNoSourceMetadataMuxer(private val muxer: Muxer) : Muxer by muxer {
+    override fun addMetadataEntry(metadataEntry: Metadata.Entry) = Unit
+}
+
 @UnstableApi
 private class VVideoMp4Muxer(private val muxer: Mp4Muxer) : Muxer {
     private val metadataEntries = LinkedHashSet<Metadata.Entry>()

@@ -1166,12 +1166,17 @@ class VVideoCompressionEngine(private val context: Context) {
                 // Avoid device-specific android.media.MediaMuxer failures by
                 // using Media3's in-app MP4 writer. Without fast start the
                 // header goes after the media data, with no space reserved.
+                // Either way nothing of the source's own metadata is written:
+                // a location recorded with the video must not reach whoever
+                // the converted file is sent to.
                 .setMuxerFactory(
-                    if (validatedConfig.useFastStart) {
-                        InAppMp4Muxer.Factory()
-                    } else {
-                        VVideoMp4MuxerFactory()
-                    }
+                    VVideoNoSourceMetadataMuxerFactory(
+                        if (validatedConfig.useFastStart) {
+                            InAppMp4Muxer.Factory()
+                        } else {
+                            VVideoMp4MuxerFactory()
+                        }
+                    )
                 )
                 .setVideoMimeType(videoMimeType)
 

@@ -15,6 +15,8 @@ describes these settings.
 - **Android reads `useFastStart`.** `true` (the default) writes the MP4 header first with
   400000 bytes reserved for it, as before; `false` writes it after the media data with nothing
   reserved, so a small output is not padded by about 385 KB.
+- **Android writes none of the source's metadata.** The output carries no location, recording
+  time, device or XMP of the original; the orientation is kept.
 - **Android applies `audioBitrate`, `audioChannels` and `audioSampleRate`.** With any of them
   set the audio is re-encoded; with none it is copied as before. They were used only for the
   size estimate.
